@@ -129,7 +129,7 @@
     }
     const view=filter.id==='all'?snap:unified?filterSnapshot(snap,filter):mergedSnapshot(legacy.filter(x=>String(x.sistema_id)===String(filter.id)).map(x=>x.snapshot||{}));
     const recovered=String(snap?._meta?.tipo||'')==='RECUPERADO';
-    modal(view,`Cierre de Sprint · ${src.sprint_nombre} ${src.anio}`,recovered?'Cierre recuperado · reconstrucción retrospectiva':unified?'Fotografía mensual única · vista histórica':'Histórico anterior por sistema · sin alterar',true);
+    modal(view,`Cierre de Sprint · ${src.sprint_nombre} ${src.anio}`,'',true);
   }
   function activeSprint(){
     if(typeof cats==='undefined' || !Array.isArray(cats?.sprints)) return null;
@@ -365,7 +365,7 @@
     const m=document.getElementById('modal-cierre-sprint');
     if(!m) return;
     document.getElementById('modal-cierre-sprint-titulo').textContent=String(title||'').replace(/^Cierre de Sprint\s*·\s*/i,'').replace(/^Recuperación de cierre\s*·\s*/i,'');
-    document.getElementById('modal-cierre-sprint-subtitulo').textContent=subtitle||'';
+    // V3.3.62: la leyenda informativa del cierre no se presenta en el modal.
 
     const order=['LIBERADO','UAT','QA','DESARROLLO','ANALISIS','BACKLOG'];
     const labels={LIBERADO:'Liberados',UAT:'UAT',QA:'QA',DESARROLLO:'Desarrollo',ANALISIS:'Análisis',BACKLOG:'Backlog'};

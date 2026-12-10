@@ -32,6 +32,9 @@ let todosLosProyectos = [];
         let conteoCambiosGlobal = {};
         let conteoReprogramacionesGlobal = {};
         let ajustesAdministrativosGlobal = {};
+        let historialCompromisosGlobal = {};
+        let basesAprobadasGlobal = {};
+        let basesPersistenciaDisponible = false;
         let proyectoSeleccionadoOriginal = null;
         let cats = { sprints: [], sistemas: [], areas: [], clasificaciones: [], prioridades: [], complejidades: [], estatus: [], motivos_reprogramacion: [] };
 
@@ -666,7 +669,7 @@ let todosLosProyectos = [];
 
                 const { data: historial } = await _supabase
                     .from('pmo_date_history')
-                    .select('project_id, fase, fecha_anterior, fecha_nueva, razon');
+                    .select('project_id, fase, fecha_anterior, fecha_nueva, razon, created_at').order('created_at',{ascending:true});
 
                 const conteoCambios = {};
                 const conteoReprogramaciones = {};
@@ -702,6 +705,42 @@ let todosLosProyectos = [];
                     });
                 }
 
+                historialCompromisosGlobal = {};
+                (historial || []).forEach(h => {
+                    if (!['Compromiso Desarrollo','Compromiso QA','Compromiso UAT'].includes(h.fase)) return;
+                    if (normalizarTexto(h.razon || '').includes('AJUSTE ADMINISTRATIVO')) return;
+                    const phase = h.fase.replace('Compromiso ', '');
+                    const key = h.project_id;
+                    if (!historialCompromisosGlobal[key]) historialCompromisosGlobal[key] = {};
+                    // Fecha anterior del primer cambio cronológico: compromiso anterior a reprogramaciones.
+                    if (!historialCompromisosGlobal[key][phase] && /^\d{4}-\d{2}-\d{2}/.test(String(h.fecha_anterior || '')))
+                        historialCompromisosGlobal[key][phase] = String(h.fecha_anterior).slice(0,10);
+                });
+                basesAprobadasGlobal = {};
+                try {
+                    const {data: bases, error: baseError} = await _supabase.from('pmo_phase_baselines').select('project_id,fase,fecha_base');
+                    if (baseError) throw baseError;
+                    basesPersistenciaDisponible = true;
+                    (bases || []).forEach(b => {
+                        if (!basesAprobadasGlobal[b.project_id]) basesAprobadasGlobal[b.project_id] = {};
+                        basesAprobadasGlobal[b.project_id][b.fase] = b.fecha_base;
+                    });
+                } catch (e) {
+                    basesPersistenciaDisponible = false;
+                    console.info('Bases oficiales pendientes de habilitación en Supabase:', e.message);
+                }
+                // Excepción aprobada por GAP: el RQM 0057 tenía como fecha límite
+                // oficial de UAT el 06/11/2026. El primer cambio visible
+                // (30/10) no equivale al compromiso base autorizado.
+                // Mantener intacto el registro de cambios y las fechas vigentes.
+                (todosLosProyectos || []).forEach(p => {
+                    const folio = String(p.id_req || '').replace(/\D/g, '');
+                    if (folio === '0057' && /SIMULADOR.*F1/.test(normalizarTexto(p.nombre_rqm || '').replace(/\s+/g,''))) {
+                        basesAprobadasGlobal[p.id] = {
+                            ...(basesAprobadasGlobal[p.id] || {}), UAT: '2026-11-06'
+                        };
+                    }
+                });
                 conteoCambiosGlobal = conteoCambios;
                 conteoReprogramacionesGlobal = conteoReprogramaciones;
                 ajustesAdministrativosGlobal = ajustesAdministrativos;
@@ -1694,6 +1733,8 @@ let todosLosProyectos = [];
             return {
                 reprogramaciones: conteoReprogramacionesGlobal || {},
                 ajustesAdministrativos: ajustesAdministrativosGlobal || {},
+                compromisosOriginales: historialCompromisosGlobal || {},
+                compromisosAprobados: basesAprobadasGlobal || {},
                 hoy: new Date()
             };
         }
@@ -1792,6 +1833,75 @@ let todosLosProyectos = [];
         window.abrirVisorAdendums = abrirVisorAdendums;
         window.cerrarVisorAdendums = cerrarVisorAdendums;
 
+        function obtenerResumenDesviaciones(proyectos) {
+            return (proyectos || []).map(p => ({p, m: PMOMetrics.metricasProyecto(p, contextoMetricasPMO())}))
+                .filter(o => o.m.desviacionAcumulada > 0)
+                .sort((a,b) => b.m.desviacionAcumulada-a.m.desviacionAcumulada);
+        }
+        function abrirDetalleDesviacionesDashboard() {
+            const casos = obtenerResumenDesviaciones(proyectosDashboardActuales);
+            mostrarDetalleHistorico('Desviación histórica del portafolio', casos);
+        }
+        function abrirDetalleDesviacionAcumulada(id) {
+            const p = todosLosProyectos.find(x => String(x.id) === String(id));
+            if (!p) return;
+            mostrarDetalleHistorico('Desviación acumulada · '+(p.id_req || 'RQM'), [{p,m:PMOMetrics.metricasProyecto(p,contextoMetricasPMO())}], p);
+        }
+        function mostrarDetalleHistorico(titulo, casos, proyecto = null) {
+            document.getElementById('pmo-modal-desviaciones')?.remove();
+            const esc = escaparHtmlPMO;
+            const formatoFecha = v => v ? formatearFechaVista(String(v).slice(0,10)) : '—';
+            const estilos = {
+                Desarrollo: { borde:'border-blue-500', fondo:'bg-blue-50', texto:'text-blue-700', icono:'code-2' },
+                QA: { borde:'border-amber-500', fondo:'bg-amber-50', texto:'text-amber-700', icono:'shield-check' },
+                UAT: { borde:'border-orange-500', fondo:'bg-orange-50', texto:'text-orange-700', icono:'clipboard-check' }
+            };
+            const html = casos.map(({p,m}) => `
+                <section class="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden mb-4">
+                    <div class="px-5 pt-4 pb-3 border-b border-slate-100 flex items-start justify-between gap-3">
+                        <div class="min-w-0">
+                            <div class="text-[10px] font-bold tracking-wide text-slate-400 uppercase">${esc(p.id_req || 'RQM')}</div>
+                            <div class="text-sm font-black text-slate-800 mt-1 leading-snug">${esc(p.nombre_rqm || 'Sin nombre')}</div>
+                        </div>
+                        <span class="shrink-0 rounded-full px-3 py-1 text-xs font-black ${m.desviacionAcumulada>0?'bg-rose-50 text-rose-600':'bg-emerald-50 text-emerald-700'}">${m.desviacionAcumulada||0} d</span>
+                    </div>
+                    <div class="px-4 py-3 space-y-2">
+                    ${m.fases.map(f => {
+                        const st = estilos[f.nombre] || estilos.Desarrollo;
+                        return `<div class="rounded-xl border border-slate-100 border-l-4 ${st.borde} px-3 py-3">
+                            <div class="flex flex-wrap items-center justify-between gap-2 mb-3">
+                                <div class="flex items-center gap-2"><div class="rounded-lg p-2 ${st.fondo} ${st.texto}"><i data-lucide="${st.icono}" class="w-4 h-4"></i></div><b class="text-sm text-slate-800">${esc(f.nombre)}</b></div>
+                                <span class="text-xs font-black rounded-full px-3 py-1 ${f.desviacionHistorica>0?'bg-rose-50 text-rose-600':'bg-slate-100 text-slate-500'}">${f.desviacionHistorica||0} días</span>
+                            </div>
+                            <div class="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                                <div class="bg-slate-50 rounded-xl p-3"><p class="text-[10px] font-bold uppercase text-slate-400">Compromiso base</p><p class="text-xs font-bold text-slate-700 mt-1">${formatoFecha(f.compromisoBase)}</p></div>
+                                <div class="bg-slate-50 rounded-xl p-3"><p class="text-[10px] font-bold uppercase text-slate-400">Compromiso vigente</p><p class="text-xs font-bold text-slate-700 mt-1">${formatoFecha(f.compromiso)}</p></div>
+                                <div class="bg-slate-50 rounded-xl p-3"><p class="text-[10px] font-bold uppercase text-slate-400">Fin real</p><p class="text-xs font-bold text-slate-700 mt-1">${formatoFecha(f.fin)}</p></div>
+                            </div>
+                        </div>`;
+                    }).join('')}
+                    </div>
+                </section>`).join('') || '<p class="text-center py-8 text-sm text-slate-400">No hay fases con desviación histórica registrada.</p>';
+            const modal = document.createElement('div');
+            modal.id='pmo-modal-desviaciones';
+            modal.className='fixed inset-0 z-[300] bg-slate-950/55 flex items-center justify-center p-4';
+            modal.innerHTML=`<div class="bg-white rounded-2xl shadow-2xl w-full max-w-[640px] max-h-[86vh] flex flex-col overflow-hidden" role="dialog" aria-modal="true" aria-labelledby="titulo-modal-desviaciones">
+                <header class="px-6 py-5 border-b border-slate-100 flex items-center justify-between gap-3 shrink-0">
+                    <div class="flex items-center gap-3 min-w-0">
+                        <div class="p-3 bg-slate-100 rounded-xl text-slate-700"><i data-lucide="clock-3" class="w-5 h-5"></i></div>
+                        <div class="min-w-0"><h2 id="titulo-modal-desviaciones" class="text-lg font-black text-slate-900 leading-tight">${esc(titulo)}</h2>${proyecto?`<p class="text-[11px] tracking-wide text-slate-400 font-semibold mt-1">${esc(proyecto.id_req || '')}</p>`:''}</div>
+                    </div>
+                    <button type="button" onclick="document.getElementById('pmo-modal-desviaciones')?.remove()" class="rounded-xl p-2 hover:bg-slate-100 text-slate-400" aria-label="Cerrar"><i data-lucide="x" class="w-5 h-5"></i></button>
+                </header>
+                <div class="overflow-y-auto bg-slate-50 px-5 py-5 flex-1">${html}</div>
+            </div>`;
+            modal.addEventListener('click',e=>{if(e.target===modal)modal.remove()});
+            document.body.append(modal);
+            if (typeof lucide !== 'undefined') lucide.createIcons();
+        }
+        window.abrirDetalleDesviacionesDashboard=abrirDetalleDesviacionesDashboard;
+        window.abrirDetalleDesviacionAcumulada=abrirDetalleDesviacionAcumulada;
+
         function renderizarKpisEjecutivos(proyectos) {
             const contenedor = document.getElementById('kpis-ejecutivos');
             if (!contenedor || !window.PMOMetrics) return;
@@ -1806,6 +1916,7 @@ let todosLosProyectos = [];
                 { titulo: 'Liberados', valor: r.liberados, detalle: `${porcentajeLiberados}% del portafolio vigente`, icono: 'rocket', clase: 'bg-emerald-50 text-emerald-700' },
                 { titulo: 'Análisis a liberación', valor: (()=>{const dias=proyectos.filter(p=>p.fecha_inicio_desarrollo&&p.fecha_liberacion_prod).map(p=>Math.round((new Date(p.fecha_liberacion_prod+'T12:00:00')-new Date(p.fecha_inicio_desarrollo+'T12:00:00'))/86400000)).filter(n=>Number.isFinite(n)&&n>=0);return dias.length?Math.round(dias.reduce((a,b)=>a+b,0)/dias.length)+' d':'—'})(), detalle: 'Desde inicio de Desarrollo (fecha disponible) hasta liberación', icono: 'hourglass', clase: 'bg-indigo-50 text-indigo-700' },
                 { titulo: 'Lead time promedio', valor: r.leadTimePromedio === null ? '—' : `${r.leadTimePromedio} d`, detalle: 'Ingreso a liberación', icono: 'timer', clase: 'bg-amber-50 text-amber-700' },
+                { titulo: 'Con desviación histórica', valor: proyectos.filter(p => !String(p.estatus||'').toUpperCase().includes('CANCEL') && (PMOMetrics.metricasProyecto(p,contextoMetricasPMO()).desviacionAcumulada||0)>0).length, detalle: 'Días por fase y compromiso base · Clic para ver desglose', icono:'history', clase:'bg-orange-50 text-orange-700', accion:'abrirDetalleDesviacionesDashboard()' },
                 { titulo: 'Requerimientos atrasados', valor: r.requerimientosAtrasados, detalle: `${r.atrasos.length} fase${r.atrasos.length === 1 ? '' : 's'} abierta${r.atrasos.length === 1 ? '' : 's'} vencida${r.atrasos.length === 1 ? '' : 's'}`, icono: 'triangle-alert', clase: 'bg-rose-50 text-rose-700' },
                 { titulo: 'Próximos 7 días', valor: r.proximos7.length, detalle: 'Compromisos abiertos por vencer', icono: 'calendar-range', clase: 'bg-cyan-50 text-cyan-700' },
                 { titulo: 'Reprogramaciones', valor: r.reprogramaciones, detalle: `${r.proyectosReprogramados} requerimiento${r.proyectosReprogramados === 1 ? '' : 's'} afectado${r.proyectosReprogramados === 1 ? '' : 's'} · Clic para ver cuáles`, icono: 'calendar-clock', clase: 'bg-orange-50 text-orange-700', accion: 'abrirDetalleReprogramacionesDashboard()' },
@@ -2651,6 +2762,7 @@ let todosLosProyectos = [];
             renderizarResumenAdendumsDashboard();
 
             crearGraficaEstatusDashboard(proyectosDashboardActuales);
+            crearGraficaAvanceSprintDashboard(proyectosDashboardActuales);
 
             const porSistema = contarPor(proyectosDashboardActuales, p => p.cat_sistemas?.nombre || 'Sin sistema');
             crearOActualizarGrafica('chart-sistemas', 'bar', Object.keys(porSistema), Object.values(porSistema), 'Requerimientos');
@@ -2895,7 +3007,8 @@ let todosLosProyectos = [];
             { key: 'DESARROLLO', label: 'DESARROLLO' },
             { key: 'QA', label: 'QA' },
             { key: 'UAT', label: 'UAT' },
-            { key: 'LIBERADO', label: 'LIBERADO' }
+            { key: 'LIBERADO', label: 'LIBERADO' },
+            { key: 'CANCELADO', label: 'CANCELADO' }
         ];
 
         function estatusOperativoSeguimiento(valor) {
@@ -3333,16 +3446,18 @@ let todosLosProyectos = [];
         });
 
         function obtenerProyectosDonaSeguimiento(proyectosFiltrados) {
+            // La distribución SI contabiliza cancelados. Solo se ocultan por defecto
+            // en las tarjetas del Roadmap, nunca en los totales de las gráficas.
             if (obtenerVistaPortafolioSeleccionada() === 'sprint') {
                 return aplicarSeleccionSistemasPortafolio(proyectosFiltrados);
             }
 
-            // En "Portafolio general" la dona conserva la vista global respecto al Sprint,
-            // respeta Estatus y permite combinar uno o varios sistemas.
+            // Portafolio general: independiente del Sprint, con selección de
+            // sistemas y filtro de estatus (incluido CANCELADO cuando se elige).
             const estatus = document.getElementById('seguimiento-filtro-estatus')?.value || '';
-            const base = (todosLosProyectos || []).filter(p => {
-                return !estatus || normalizarTexto(p.estatus || 'BACKLOG') === estatus;
-            });
+            const base = (todosLosProyectos || []).filter(p =>
+                !estatus || estatusOperativoSeguimiento(p?.estatus || '') === estatusOperativoSeguimiento(estatus)
+            );
             return aplicarSeleccionSistemasPortafolio(base);
         }
 
@@ -3358,34 +3473,153 @@ let todosLosProyectos = [];
             }
         }
 
-        function renderizarGraficasSeguimientoEjecutivo(proyectos) {
-            document.querySelectorAll('.seguimiento-corte-export').forEach(el => {
-                el.textContent = `Corte · ${obtenerRangoSemanaActual()}`;
+        function obtenerNombreSistemaSeguimiento(proyecto) {
+            return String(
+                proyecto?.cat_sistemas?.nombre ||
+                proyecto?.nombre_sistema ||
+                proyecto?.sistema ||
+                'Sin sistema'
+            ).trim();
+        }
+
+        function renderizarResumenPorSistema(proyectos) {
+            const grid = document.getElementById('seguimiento-resumen-sistemas-grid');
+            const empty = document.getElementById('seguimiento-resumen-sistemas-empty');
+            if (!grid) return;
+
+            const grupos = new Map();
+            (proyectos || []).forEach(p => {
+                const nombre = obtenerNombreSistemaSeguimiento(p);
+                if (!grupos.has(nombre)) grupos.set(nombre, []);
+                grupos.get(nombre).push(p);
             });
+
+            const items = Array.from(grupos.entries())
+                .map(([nombre, lista]) => {
+                    const total = lista.length;
+                    const liberados = lista.filter(p => estatusOperativoSeguimiento(p?.estatus || '') === 'LIBERADO').length;
+                    const cancelados = lista.filter(p => estatusOperativoSeguimiento(p?.estatus || '') === 'CANCELADO').length;
+                    const activos = Math.max(0, total - liberados - cancelados);
+                    const avance = calcularAvancePromedioSeguimiento(lista);
+                    const orden = ['LIBERADO', 'UAT', 'QA', 'DESARROLLO', 'ANALISIS', 'BACKLOG', 'CANCELADO'];
+                    const badges = orden
+                        .map(key => {
+                            const cantidad = lista.filter(p => estatusOperativoSeguimiento(p?.estatus || '') === key).length;
+                            return cantidad ? `<span class="inline-flex items-center px-2 py-1 rounded-full text-[10px] font-black ${key === 'LIBERADO' ? 'bg-emerald-50 text-emerald-700 border border-emerald-200' : key === 'CANCELADO' ? 'bg-slate-100 text-slate-600 border border-slate-200' : key === 'UAT' || key === 'QA' ? 'bg-blue-50 text-blue-700 border border-blue-200' : 'bg-amber-50 text-amber-700 border border-amber-200'}">${key} ${cantidad}</span>` : '';
+                        })
+                        .filter(Boolean)
+                        .join('');
+                    return { nombre, total, liberados, cancelados, activos, avance, badges };
+                })
+                .sort((a, b) => b.total - a.total || a.nombre.localeCompare(b.nombre, 'es'));
+
+            if (!items.length) {
+                grid.innerHTML = '';
+                if (empty) empty.classList.remove('hidden');
+                return;
+            }
+            if (empty) empty.classList.add('hidden');
+
+            grid.innerHTML = items.map(item => `
+                <article class="rounded-2xl border border-slate-100 bg-white p-4 shadow-sm">
+                    <div class="flex items-start justify-between gap-3">
+                        <div>
+                            <p class="text-[11px] font-black uppercase tracking-wider text-slate-500">Sistema</p>
+                            <h4 class="text-lg font-black text-slate-900 mt-1">${escaparHtmlPMO(item.nombre)}</h4>
+                        </div>
+                        <div class="text-right">
+                            <div class="text-3xl leading-none font-black text-blue-700">${item.total}</div>
+                            <div class="text-[10px] font-semibold text-slate-500 mt-1">RQM</div>
+                        </div>
+                    </div>
+                    <div class="grid grid-cols-3 gap-2 mt-4 text-center">
+                        <div class="rounded-xl bg-emerald-50 border border-emerald-100 px-2 py-2"><div class="text-lg font-black text-emerald-700">${item.liberados}</div><div class="text-[10px] font-semibold text-emerald-700">Liberados</div></div>
+                        <div class="rounded-xl bg-blue-50 border border-blue-100 px-2 py-2"><div class="text-lg font-black text-blue-700">${item.activos}</div><div class="text-[10px] font-semibold text-blue-700">Activos</div></div>
+                        <div class="rounded-xl bg-slate-100 border border-slate-200 px-2 py-2"><div class="text-lg font-black text-slate-700">${item.cancelados}</div><div class="text-[10px] font-semibold text-slate-600">Cancelados</div></div>
+                    </div>
+                    <div class="mt-4">
+                        <div class="flex items-center justify-between text-[11px] font-bold text-slate-500 mb-1"><span>Avance promedio</span><span>${item.avance}%</span></div>
+                        <div class="h-2 bg-slate-100 rounded-full overflow-hidden"><div class="h-full rounded-full bg-blue-600" style="width:${item.avance}%"></div></div>
+                    </div>
+                    <div class="mt-4 flex flex-wrap gap-2">${item.badges}</div>
+                </article>
+            `).join('');
+        }
+
+        function coincideSistemaSeguimiento(proyecto, claveSistema) {
+            const nombre = obtenerNombreSistemaSeguimiento(proyecto)
+                .normalize('NFD')
+                .replace(/[̀-ͯ]/g, '')
+                .toUpperCase();
+            const clave = String(claveSistema || '')
+                .normalize('NFD')
+                .replace(/[̀-ͯ]/g, '')
+                .toUpperCase();
+            if (clave === 'SIAFA') return nombre.includes('SIAFA') || nombre.includes('SEAFA');
+            return nombre.includes(clave);
+        }
+
+        function obtenerProyectosDonaPorSistemaSeguimiento(claveSistema, proyectosFiltrados) {
+            const vista = document.getElementById('seguimiento-vista-portafolio')?.value || 'general';
+            const estatus = document.getElementById('seguimiento-filtro-estatus')?.value || '';
+            const base = vista === 'sprint'
+                ? (proyectosFiltrados || [])
+                : (todosLosProyectos || []).filter(p => !estatus || estatusOperativoSeguimiento(p?.estatus || '') === estatusOperativoSeguimiento(estatus));
+            return ordenarProyectosSeguimiento(base.filter(p => coincideSistemaSeguimiento(p, claveSistema)));
+        }
+
+        function renderizarDistribucionPorSistemaSeguimiento(claveSistema, nombreVisible, canvasId, titleId, wrapId, emptyId, proyectosFiltrados) {
+            const proyectosSistema = obtenerProyectosDonaPorSistemaSeguimiento(claveSistema, proyectosFiltrados);
+            const vista = document.getElementById('seguimiento-vista-portafolio')?.value || 'general';
+            const titulo = document.getElementById(titleId);
+            if (titulo) {
+                titulo.textContent = vista === 'sprint'
+                    ? `Distribución del Sprint - ${obtenerNombreSprintSeleccionado()} · ${nombreVisible}`
+                    : `Distribución general del portafolio · ${nombreVisible}`;
+            }
+
+            const orden = ['LIBERADO', 'UAT', 'QA', 'DESARROLLO', 'ANALISIS', 'BACKLOG', 'CANCELADO'];
+            const porEstatus = {};
+            proyectosSistema.forEach(p => {
+                const key = estatusOperativoSeguimiento(p.estatus || 'BACKLOG');
+                porEstatus[key] = (porEstatus[key] || 0) + 1;
+            });
+            const labels = orden.filter(k => porEstatus[k] > 0).map(k => `${k} ${porEstatus[k]}`);
+            const data = orden.filter(k => porEstatus[k] > 0).map(k => porEstatus[k]);
+
+            const wrap = document.getElementById(wrapId);
+            const empty = document.getElementById(emptyId);
+            if (!data.length) {
+                if (wrap) wrap.classList.add('hidden');
+                if (empty) empty.classList.remove('hidden');
+                destruirGraficaSeguimiento(canvasId);
+                return;
+            }
+            if (wrap) wrap.classList.remove('hidden');
+            if (empty) empty.classList.add('hidden');
+            crearGraficaSeguimiento(canvasId, 'doughnut', labels, data, nombreVisible);
+        }
+
+        function crearGraficaAvanceSprintDashboard(proyectos) {
+            const canvas = document.getElementById('dashboard-chart-avance-sprint');
+            if (!canvas) return;
             const gruposBase = estatusSeguimientoEjecutivo.map(g => g.label);
             const conteoAvance = Object.fromEntries(gruposBase.map(g => [g, 0]));
-
-            proyectos.forEach(p => {
+            (proyectos || []).forEach(p => {
                 const key = estatusOperativoSeguimiento(p.estatus || 'BACKLOG');
                 const label = estatusSeguimientoEjecutivo.find(g => g.key === key)?.label || 'BACKLOG';
                 if (conteoAvance[label] !== undefined) conteoAvance[label] += 1;
             });
+            crearGraficaSeguimiento('dashboard-chart-avance-sprint', 'bar', gruposBase, gruposBase.map(g => conteoAvance[g]), 'Requerimientos');
+        }
 
-            crearGraficaSeguimiento('seguimiento-chart-avance', 'bar', gruposBase, gruposBase.map(g => conteoAvance[g]), 'Requerimientos');
-
-            const proyectosDona = obtenerProyectosDonaSeguimiento(proyectos);
-            actualizarTextosVistaPortafolio(proyectosDona);
-
-            const orden = ['LIBERADO', 'UAT', 'QA', 'DESARROLLO', 'ANALISIS', 'BACKLOG', 'CANCELADO'];
-            const porEstatus = {};
-            proyectosDona.forEach(p => {
-                const key = estatusOperativoSeguimiento(p.estatus || 'BACKLOG');
-                porEstatus[key] = (porEstatus[key] || 0) + 1;
+        function renderizarGraficasSeguimientoEjecutivo(proyectos) {
+            document.querySelectorAll('.seguimiento-corte-export').forEach(el => {
+                el.textContent = `Corte · ${obtenerRangoSemanaActual()}`;
             });
 
-            const labels = orden.filter(k => porEstatus[k] > 0).map(k => `${k} ${porEstatus[k]}`);
-            const data = orden.filter(k => porEstatus[k] > 0).map(k => porEstatus[k]);
-            crearGraficaSeguimiento('seguimiento-chart-portafolio', 'doughnut', labels, data, 'Portafolio');
+            renderizarDistribucionPorSistemaSeguimiento('GENESIS', 'Génesis', 'seguimiento-chart-portafolio-genesis', 'titulo-distribucion-genesis', 'seguimiento-wrap-genesis', 'seguimiento-empty-genesis', proyectos);
+            renderizarDistribucionPorSistemaSeguimiento('SIAFA', 'SIAFA', 'seguimiento-chart-portafolio-siafa', 'titulo-distribucion-siafa', 'seguimiento-wrap-siafa', 'seguimiento-empty-siafa', proyectos);
         }
 
         // V3.3.48: una sola presentación del roadmap: las 11 tarjetas.
@@ -3424,6 +3658,18 @@ let todosLosProyectos = [];
                 </div>`;
         }
 
+        // V3.3.68: distintivo visible del sistema en cada tarjeta del Roadmap.
+        function badgeSistemaRoadmap(p) {
+            const nombre = String(p?.cat_sistemas?.nombre || 'Sin sistema').trim();
+            const clave = nombre.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toUpperCase();
+            const clase = clave.includes('SIAFA') || clave.includes('SEAFA')
+                ? 'bg-violet-100 text-violet-800 border-violet-300'
+                : clave.includes('GENESIS')
+                    ? 'bg-sky-100 text-sky-800 border-sky-300'
+                    : 'bg-slate-100 text-slate-700 border-slate-300';
+            return `<span class="text-[11px] font-black px-3 py-1.5 rounded-full border ${clase}" title="Sistema asociado al requerimiento" aria-label="Sistema: ${escaparHtmlPMO(nombre)}">${escaparHtmlPMO(nombre.toUpperCase())}</span>`;
+        }
+
         function renderizarTarjetaSeguimiento(p) {
             const avance = calcularAvanceEstatusSeguimiento(p.estatus || 'BACKLOG');
             const metrica = window.PMOMetrics
@@ -3442,6 +3688,7 @@ let todosLosProyectos = [];
             const icono = salud === 'ROJO' ? '🔴' : salud === 'AMARILLO' ? '🟡' : salud === 'NEUTRO' ? '⚪' : '🟢';
 
             const atraso = metrica?.maxAtraso || 0;
+            const historica = metrica?.desviacionAcumulada || 0;
             const desviacion = metrica?.maxDesviacion || 0;
             const anticipacion = metrica?.maxAnticipacion || 0;
             const tieneFaseCerrada = Boolean(metrica?.fases?.some(f => f.fin));
@@ -3466,6 +3713,7 @@ let todosLosProyectos = [];
                             <div class="min-w-0 flex-1">
                                 <div class="flex items-center gap-2 flex-wrap">
                                     <span class="text-[11px] font-black bg-slate-950 text-white px-3 py-1.5 rounded-full">${p.id_req || 'SIN ID'}</span>
+                                    ${badgeSistemaRoadmap(p)}
                                     ${ordenRoadmapValidoSeguimiento(p) !== null ? `<span class="text-[10px] font-black bg-violet-50 text-violet-700 border border-violet-100 px-2.5 py-1.5 rounded-full">#${ordenRoadmapValidoSeguimiento(p)}</span>` : ''}
                                     <span class="text-[11px] font-black px-3 py-1.5 rounded-full border ${badgeClase}">${icono} ${escaparHtmlPMO(estadoActual)}</span>
                                 </div>
@@ -3486,9 +3734,10 @@ let todosLosProyectos = [];
                                 </div>
                             </div>
                             <div class="flex gap-2 flex-wrap xl:justify-end">
-                                <div class="pmo-metric-state"><div class="label">Avance</div><div class="value text-blue-700">${avance}%</div></div>
-                                <div class="pmo-metric-state"><div class="label">Desv.</div><div class="value ${desviacion>0?'text-rose-600':'text-emerald-600'}">${desviacionTexto}</div></div>
-                                <div class="pmo-metric-state"><div class="label">Atraso</div><div class="value ${atraso>0?'text-rose-600':'text-slate-500'}">${atrasoTexto}</div></div>
+                                <div class="pmo-metric-state" title="Avance: Indica qué tan avanzado está el requerimiento según la etapa en la que se encuentra." aria-label="Avance: Indica qué tan avanzado está el requerimiento según la etapa en la que se encuentra."><div class="label">Avance</div><div class="value text-blue-700">${avance}%</div></div>
+                                <div class="pmo-metric-state" title="Desviación: Muestra la mayor diferencia entre la fecha comprometida vigente y la entrega real de las fases concluidas." aria-label="Desviación: Muestra la mayor diferencia entre la fecha comprometida vigente y la entrega real de las fases concluidas."><div class="label">Desv.</div><div class="value ${desviacion>0?'text-rose-600':'text-emerald-600'}">${desviacionTexto}</div></div>
+                                <div class="pmo-metric-state" title="Atraso actual: Indica cuántos días lleva vencida una fase que todavía no ha concluido." aria-label="Atraso actual: Indica cuántos días lleva vencida una fase que todavía no ha concluido."><div class="label">Atraso</div><div class="value ${atraso>0?'text-rose-600':'text-slate-500'}">${atrasoTexto}</div></div>
+                                <div role="button" tabindex="0" title="Desviación acumulada: Suma los días de atraso frente a los compromisos originales de cada fase, aunque existan reprogramaciones. Haz clic para ver el detalle." aria-label="Desviación acumulada histórica. Haz clic para consultar el detalle por fases." onclick="abrirDetalleDesviacionAcumulada('${p.id}')" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();abrirDetalleDesviacionAcumulada('${p.id}')}" class="pmo-metric-state cursor-pointer hover:border-blue-300" style="min-width:96px"><div class="label">Desv. acum.</div><div class="value ${historica>0?'text-rose-600':'text-emerald-600'}">${historica} d</div></div>
                             </div>
                         </div>
                         ${renderizarLineaFases(p)}
@@ -3698,7 +3947,7 @@ let todosLosProyectos = [];
         }
 
         async function copiarSeccionImagen(idElemento) {
-            const esGraficaSeguimiento = ['reporte-avance-sprint', 'reporte-distribucion-portafolio'].includes(idElemento);
+            const esGraficaSeguimiento = ['reporte-avance-sprint', 'reporte-distribucion-portafolio', 'reporte-distribucion-genesis', 'reporte-distribucion-siafa', 'dashboard-reporte-avance-sprint'].includes(idElemento);
             const esRoadmap = idElemento === 'reporte-mapa-requerimientos';
 
             // La copia individual usa el mismo tratamiento visual limpio del compilado.
@@ -3779,24 +4028,35 @@ let todosLosProyectos = [];
             await asegurarLibreriasExportacion();
             document.body.classList.add('pmo-compilando');
             try {
-                const [roadmap, avance, portafolio] = await Promise.all([
+                const [roadmap, distribucion] = await Promise.all([
                     capturarSeccionReporte('reporte-mapa-requerimientos', { incluirEncabezadoExport:false, ocultarTituloSeccion:false }),
-                    capturarSeccionReporte('reporte-avance-sprint', { incluirEncabezadoExport:false }),
                     capturarSeccionReporte('reporte-distribucion-portafolio', { incluirEncabezadoExport:false })
                 ]);
-                if (!roadmap?.dataUrl || !avance?.dataUrl || !portafolio?.dataUrl) throw new Error('Captura incompleta');
-                const [r,a,p] = await Promise.all([cargarImagenDesdeDataUrl(roadmap.dataUrl),cargarImagenDesdeDataUrl(avance.dataUrl),cargarImagenDesdeDataUrl(portafolio.dataUrl)]);
-                const W=r.width, gap=18, gw=Math.floor((W-gap)/2);
-                const ah=Math.round(a.height*gw/a.width), ph=Math.round(p.height*gw/p.width), gh=Math.max(ah,ph);
-                const vgap=8, footer=72;
-                const c=document.createElement('canvas'); c.width=W; c.height=r.height+vgap+gh+footer;
-                const x=c.getContext('2d'); x.fillStyle='#fff'; x.fillRect(0,0,c.width,c.height);
-                x.drawImage(r,0,0,W,r.height);
-                x.drawImage(a,0,r.height+vgap,gw,ah);
-                x.drawImage(p,gw+gap,r.height+vgap,gw,ph);
+                if (!roadmap?.dataUrl || !distribucion?.dataUrl) throw new Error('Captura incompleta');
+                const [r, d] = await Promise.all([
+                    cargarImagenDesdeDataUrl(roadmap.dataUrl),
+                    cargarImagenDesdeDataUrl(distribucion.dataUrl)
+                ]);
+                const W = Math.max(r.width, d.width);
+                const vgap = 12, footer = 72;
+                const dH = Math.round(d.height * W / d.width);
+                const roadmapH = Math.round(r.height * W / r.width);
+                const proyectosListos = window.ORBITAProjectReport?.isReady?.();
+                const proyectoCap = proyectosListos ? await capturarSeccionReporte('reporte-plataforma-proyectos', { incluirEncabezadoExport:false }) : null;
+                const proyectoImg = proyectoCap?.dataUrl ? await cargarImagenDesdeDataUrl(proyectoCap.dataUrl) : null;
+                const proyectosAlto = proyectoImg ? Math.round(proyectoImg.height * W / proyectoImg.width) : 0;
+                const c = document.createElement('canvas');
+                c.width = W;
+                c.height = roadmapH + vgap + dH + (proyectoImg ? vgap + proyectosAlto : 0) + footer;
+                const x = c.getContext('2d');
+                x.fillStyle = '#fff';
+                x.fillRect(0,0,c.width,c.height);
+                x.drawImage(r, 0, 0, W, roadmapH);
+                x.drawImage(d, 0, roadmapH + vgap, W, dH);
+                if (proyectoImg) x.drawImage(proyectoImg, 0, roadmapH + vgap + dH + vgap, W, proyectosAlto);
                 x.fillStyle='#64748b'; x.font='700 20px Arial, sans-serif'; x.textAlign='right'; x.textBaseline='middle';
-                x.fillText(`Corte · ${obtenerRangoSemanaActual()}`,W-12,c.height-25);
-                descargarDataUrl(c.toDataURL('image/png'),`${nombreArchivoReporte('compilado_seguimiento_ejecutivo')}.png`);
+                x.fillText(`Corte · ${obtenerRangoSemanaActual()}`, W - 12, c.height - 25);
+                descargarDataUrl(c.toDataURL('image/png'), `${nombreArchivoReporte('compilado_seguimiento_ejecutivo')}.png`);
             } catch(e) {
                 console.error('Error al generar compilado:',e);
                 if(window.PMOAlert) PMOAlert('No fue posible generar el compilado. Intenta nuevamente.',{type:'error'});
@@ -3814,9 +4074,9 @@ let todosLosProyectos = [];
             const { jsPDF } = window.jspdf;
             const pdf = new jsPDF('l', 'mm', 'a4');
             const secciones = [
-                ['reporte-avance-sprint', document.getElementById('titulo-avance-sprint')?.textContent || 'Avance del Sprint'],
-                ['reporte-distribucion-portafolio', document.getElementById('titulo-distribucion-portafolio')?.textContent || 'Distribución del portafolio'],
-                ['reporte-mapa-requerimientos', 'Seguimiento semanal de requerimientos']
+                ['reporte-mapa-requerimientos', 'Seguimiento semanal de requerimientos'],
+                ['reporte-distribucion-portafolio', document.getElementById('titulo-distribucion-portafolio')?.textContent || 'Distribución por sistema'],
+                ['reporte-plataforma-proyectos', 'Portafolio de proyectos']
             ];
 
             let paginaAgregada = false;
@@ -3905,14 +4165,22 @@ let todosLosProyectos = [];
                     inputs.forEach(input => { input.checked = seleccionPrev.has(String(input.dataset.sistemaId)); });
                     if (todosPortafolio) todosPortafolio.checked = !inputs.some(input => input.checked);
                 } else {
-                    // Génesis sigue siendo la vista inicial preferida; el usuario puede sumar SIAFA u otros.
-                    const genesis = (cats.sistemas || []).find(s => normalizarTexto(s.nombre) === 'GENESIS');
-                    const genesisInput = inputs.find(input => String(input.dataset.sistemaId) === String(genesis?.id || ''));
-                    if (genesisInput) {
-                        genesisInput.checked = true;
+                    // V3.3.65: el resumen ejecutivo ya contempla Génesis y SIAFA por defecto.
+                    const preferidos = (cats.sistemas || []).filter(s => ['GENESIS', 'SIAFA'].includes(normalizarTexto(s.nombre)));
+                    const idsPreferidos = new Set(preferidos.map(s => String(s.id)));
+                    const marcados = inputs.filter(input => idsPreferidos.has(String(input.dataset.sistemaId)));
+                    if (marcados.length) {
+                        marcados.forEach(input => { input.checked = true; });
                         if (todosPortafolio) todosPortafolio.checked = false;
-                    } else if (todosPortafolio) {
-                        todosPortafolio.checked = true;
+                    } else {
+                        const genesis = (cats.sistemas || []).find(s => normalizarTexto(s.nombre) === 'GENESIS');
+                        const genesisInput = inputs.find(input => String(input.dataset.sistemaId) === String(genesis?.id || ''));
+                        if (genesisInput) {
+                            genesisInput.checked = true;
+                            if (todosPortafolio) todosPortafolio.checked = false;
+                        } else if (todosPortafolio) {
+                            todosPortafolio.checked = true;
+                        }
                     }
                 }
                 actualizarEtiquetaSistemasPortafolio();
@@ -4013,7 +4281,9 @@ let todosLosProyectos = [];
             const sprintId = sprintSeleccionadoSeguimientoId();
             if (!sprintId) return [];
             const sistema = document.getElementById('seguimiento-filtro-sistema')?.value || '';
+            const busqueda = normalizarTexto(document.getElementById('seguimiento-buscar-rqm')?.value || '');
             return ordenarProyectosSeguimiento((todosLosProyectos || []).filter(p => {
+                if (esProyectoCanceladoSeguimiento(p)) return false;
                 const okSprint = String(obtenerSprintActualId(p) || '') === String(sprintId);
                 const okSistema = !sistema || String(p.sistema_id || '') === String(sistema);
                 return okSprint && okSistema;
@@ -4194,16 +4464,23 @@ let todosLosProyectos = [];
             }
         }
 
-        function obtenerProyectosSeguimientoFiltrados() {
+        function obtenerProyectosSeguimientoFiltrados(incluirCanceladosEnGraficas = false) {
             const sprint = document.getElementById('seguimiento-filtro-sprint')?.value || '';
             const estatus = document.getElementById('seguimiento-filtro-estatus')?.value || '';
             const sistema = document.getElementById('seguimiento-filtro-sistema')?.value || '';
+            const busqueda = normalizarTexto(document.getElementById('seguimiento-buscar-rqm')?.value || '');
+            const consultaCancelados = estatusOperativoSeguimiento(estatus) === 'CANCELADO' && Boolean(estatus);
 
             const filtrados = (todosLosProyectos || []).filter(p => {
+                // El Roadmap oculta cancelados por defecto, aun dentro de un Sprint.
+                // La consulta explícita CANCELADO sí los muestra; las gráficas
+                // siempre pueden contabilizarlos sin modificar el Roadmap.
+                if (esProyectoCanceladoSeguimiento(p) && !consultaCancelados && !incluirCanceladosEnGraficas) return false;
                 const okSprint = !sprint || String(obtenerSprintActualId(p) || '') === String(sprint);
-                const okEstatus = !estatus || normalizarTexto(p.estatus || 'BACKLOG') === estatus;
+                const okEstatus = !estatus || estatusOperativoSeguimiento(p?.estatus || '') === estatusOperativoSeguimiento(estatus);
                 const okSistema = !sistema || String(p.sistema_id || '') === String(sistema);
-                return okSprint && okEstatus && okSistema;
+                const texto = normalizarTexto([p.id_req, p.nombre_rqm, p.cat_sistemas?.nombre, p.estatus].join(' '));
+                return okSprint && okEstatus && okSistema && (!busqueda || texto.includes(busqueda));
             });
 
             return ordenarProyectosSeguimiento(filtrados);
@@ -4224,14 +4501,16 @@ let todosLosProyectos = [];
             if (!lista) return;
 
             const proyectos = obtenerProyectosSeguimientoFiltrados();
-            renderizarGraficasSeguimientoEjecutivo(proyectos);
-            actualizarAvanceGeneralSeguimiento(proyectos);
+            const proyectosGraficas = obtenerProyectosSeguimientoFiltrados(true);
+            renderizarGraficasSeguimientoEjecutivo(proyectosGraficas);
+            // El progreso no suma cancelados, pero el resumen de ingresos sí los cuenta.
+            actualizarAvanceGeneralSeguimiento(proyectosGraficas);
 
             const totalVisible = document.getElementById('seguimiento-total-visible');
             if (totalVisible) totalVisible.textContent = `${proyectos.length} visible${proyectos.length === 1 ? '' : 's'}`;
 
             const resumenSeguimiento = window.PMOMetrics ? PMOMetrics.resumen(proyectos, contextoMetricasPMO()) : null;
-            const total = proyectos.length;
+            const total = proyectosGraficas.length;
             const liberados = resumenSeguimiento ? resumenSeguimiento.liberados : proyectos.filter(p => ['LIBERADO', 'PRODUCCIÓN', 'PRODUCCION'].includes(normalizarTexto(p.estatus))).length;
             const reprogramados = resumenSeguimiento ? resumenSeguimiento.proyectosReprogramados : proyectos.filter(p => contarReprogramacionesProyecto(p.id) > 0).length;
             const atrasados = resumenSeguimiento ? resumenSeguimiento.requerimientosAtrasados : proyectos.filter(p => contarAtrasosRealesProyecto(p) > 0).length;
@@ -4240,10 +4519,10 @@ let todosLosProyectos = [];
 
             const kpis = document.getElementById('seguimiento-kpis');
             if (kpis) {
-                const considerados = proyectosConsideradosAvanceSeguimiento(proyectos);
+                const considerados = proyectosConsideradosAvanceSeguimiento(proyectosGraficas);
                 const faltantes = Math.max(0, considerados.length - liberados);
-                const avanceTotal = calcularAvancePromedioSeguimiento(proyectos);
-                const proyeccion = obtenerProyeccionTerminacionSeguimiento(proyectos);
+                const avanceTotal = calcularAvancePromedioSeguimiento(proyectosGraficas);
+                const proyeccion = obtenerProyeccionTerminacionSeguimiento(proyectosGraficas);
                 const fechaCorte = new Intl.DateTimeFormat('es-MX', { day:'2-digit', month:'long', year:'numeric' }).format(new Date());
 
                 kpis.innerHTML = `

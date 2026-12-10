@@ -62,6 +62,24 @@
       metricasFase({ nombre: 'UAT', compromiso: p.fecha_uat, inicio: p.fecha_inicio_uat, fin: p.fecha_fin_uat, ajusteAdministrativo: faseAjustada(contexto, p.id, 'Fin UAT'), hoy })
     ];
 
+    // Fecha base histórica: valor aprobado por PMO > primer compromiso registrado > vigente.
+    // Una reprogramación no modifica las fechas base ya registradas.
+    const faseIdx = {'Desarrollo':0,'QA':1,'UAT':2};
+    const etapaActual = estatusOperativo(p.estatus);
+    fases.forEach(f => {
+      const aprobada = contexto?.compromisosAprobados?.[p.id]?.[f.nombre];
+      const historica = contexto?.compromisosOriginales?.[p.id]?.[f.nombre];
+      f.compromisoBase = aprobada || historica || f.compromiso || null;
+      f.baseAprobada = Boolean(aprobada);
+      // Solo se cuentan fases iniciadas o concluidas; nunca anticipar retraso de una fase futura.
+      const actualIndice = {'DESARROLLO':0,'QA':1,'UAT':2,'LIBERADO':3}[etapaActual];
+      const faseIniciada = Boolean(f.inicio || f.fin || (actualIndice !== undefined && actualIndice >= faseIdx[f.nombre]));
+      const cierre = f.fin || (faseIniciada && etapaActual === f.nombre.toUpperCase() ? hoy : null);
+      f.desviacionHistorica = f.compromisoBase && cierre && faseIniciada
+        ? Math.max(0, diasEntre(f.compromisoBase, cierre) || 0) : 0;
+    });
+    const desviacionAcumulada = fases.reduce((s,f)=>s+f.desviacionHistorica,0);
+
     const estatus = estatusOperativo(p.estatus);
     const cancelado = estatus === 'CANCELADO';
     const reprogramaciones = Number(contexto?.reprogramaciones?.[p.id] || 0);
@@ -109,7 +127,7 @@
       motivoSalud = masProxima?.proximoVencimiento === 0 ? 'Vence hoy' : 'Próximo a vencer';
     }
 
-    return { proyecto: p, estatus, cancelado, fases, reprogramaciones, leadTime, cycleTime, antiguedad, atrasoTotal, maxAtraso, maxDesviacion, maxAnticipacion, fasesAtrasadas, proximas, salud, motivoSalud };
+    return { proyecto: p, estatus, cancelado, fases, desviacionAcumulada, reprogramaciones, leadTime, cycleTime, antiguedad, atrasoTotal, maxAtraso, maxDesviacion, maxAnticipacion, fasesAtrasadas, proximas, salud, motivoSalud };
   }
 
   function promedio(lista) {

@@ -17,10 +17,15 @@
 </style>
 <link rel="stylesheet" href="css/orbita-design.css?v=3.3.50">
 <link rel="stylesheet" href="css/orbita-lab.css?v=3.3.52">
+<link rel="stylesheet" href="css/orbi.css?v=3.3.58">
 </head>
 <body class="bg-slate-50/50 font-sans text-slate-800 antialiased selection:bg-blue-500 selection:text-white">
     <div id="pmo-app-header" data-pmo-module="catalogos"></div>
     <main class="max-w-[1500px] mx-auto px-6 py-8 space-y-8">
+<section id="admin-orbi" class="bg-white rounded-2xl border border-slate-200 shadow-sm p-5 mb-5" aria-label="Configuración de Orbi">
+ <div class="flex flex-col sm:flex-row sm:items-center gap-4 justify-between"><div class="flex items-center gap-3"><img src="assets/orbi.svg" alt="Orbi" style="width:66px;height:66px"><div><h3 class="text-lg font-black text-slate-900">Orbi · Asistente animado</h3></div></div><label class="flex items-center gap-3 text-sm font-bold text-slate-800"><input type="checkbox" id="orbi-global-switch" style="width:22px;height:22px;accent-color:#2563eb" disabled><span id="orbi-switch-label" class="sr-only">Cargando…</span></label></div><p id="orbi-admin-message" class="text-xs text-slate-500 mt-3 sr-only" role="status">Consultando configuración…</p>
+</section>
+
         <section id="panel-admin" class="space-y-5">
             <section class="pmo-exec-hero">
                 <div>
@@ -36,7 +41,7 @@
                         </div>
                         <div>
                             <h3 class="text-lg font-black text-slate-900">Formato de descarga de requerimientos</h3>
-                            <div id="estado-formato-rqm" class="mt-2 text-xs font-bold text-slate-500">Formato predeterminado: Word.</div>
+                            
                         </div>
                     </div>
                     <div class="flex flex-col sm:flex-row items-stretch sm:items-center gap-3">
@@ -586,8 +591,8 @@ let todosLosProyectos = [];
         }
 
         function actualizarEstadoFormatoRQM(formato){
-            const el=document.getElementById('estado-formato-rqm');
-            if(el) el.textContent=`Formato predeterminado actual: ${formato==='pdf'?'PDF':'Word'}. Este formato se utilizará para la descarga del documento completo del RQM.`;
+            // La selección activa permanece visible mediante los radios Word/PDF.
+            // No se muestra una leyenda explicativa adicional.
         }
 
         async function guardarFormatoRQM(){
@@ -683,5 +688,7 @@ async function addRole(){const field=document.getElementById('new-role-name'),no
 if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',()=>setTimeout(()=>{document.getElementById('add-base-role')?.addEventListener('click',addRole);reload()},300));else setTimeout(()=>{document.getElementById('add-base-role')?.addEventListener('click',addRole);reload()},300);
 })();
 </script><script src="js/orbita-lab.js?v=3.3.52"></script>
+<script src="js/orbi.js?v=3.3.58"></script>
+<script src="js/orbi-admin.js?v=3.3.58"></script>
 </body>
 </html>

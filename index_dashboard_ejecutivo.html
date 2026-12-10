@@ -77,6 +77,7 @@
 <link href="css/pmo-layout.css" rel="stylesheet"/>
 <link href="css/orbita-design.css?v=3.3.50" rel="stylesheet"/>
 <link rel="stylesheet" href="css/orbita-lab.css?v=3.3.52">
+<link rel="stylesheet" href="css/orbi.css?v=3.3.58">
 </head>
 <body class="bg-slate-50/50 font-sans text-slate-800 antialiased selection:bg-blue-500 selection:text-white">
 <div data-pmo-module="dashboard" id="pmo-app-header"></div>
@@ -138,7 +139,7 @@
 <div class="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
 <div>
 <h3 class="text-sm font-black text-slate-800">Visor de Adendums</h3>
-<p class="text-xs text-slate-400 mt-0.5">Resumen de requerimientos base y sus adendums asociados</p>
+
 </div>
 <div class="grid grid-cols-1 sm:grid-cols-3 gap-3 lg:min-w-[620px]">
 <div class="rounded-xl bg-slate-50 border border-slate-100 px-4 py-3">
@@ -192,6 +193,14 @@
 <i class="w-5 h-5 text-blue-500" data-lucide="pie-chart"></i>
 </div>
 <div class="h-72"><canvas id="chart-estatus"></canvas></div>
+</div>
+
+<div class="bg-white rounded-2xl border border-slate-100 shadow-sm p-5">
+<div class="flex items-center justify-between mb-4">
+<div><h3 class="text-sm font-black text-slate-800">Avance del Sprint</h3><p class="text-xs text-slate-400 mt-0.5">Distribución actual por estatus operativo con el mismo formato visual de Seguimiento Ejecutivo.</p></div>
+<div class="w-10 h-10 rounded-xl bg-blue-50 text-blue-600 flex items-center justify-center"><i class="w-5 h-5" data-lucide="bar-chart-3"></i></div>
+</div>
+<div class="h-72"><canvas id="dashboard-chart-avance-sprint"></canvas></div>
 </div>
 <div class="bg-white rounded-2xl border border-slate-100 shadow-sm p-5">
 <div class="flex items-center justify-between mb-4">
@@ -254,7 +263,7 @@
 <div class="px-6 py-5 border-b border-slate-100 flex items-center justify-between gap-4">
 <div>
 <h3 class="font-black text-slate-900 text-xl mt-1" id="modal-cierre-sprint-titulo">Cierre de Sprint</h3>
-<p class="text-xs text-slate-500 mt-1" id="modal-cierre-sprint-subtitulo"></p>
+
 </div>
 <button class="w-10 h-10 rounded-xl bg-slate-100 text-slate-500 hover:bg-slate-200 flex items-center justify-center" onclick="cerrarModalCierreSprint()" type="button">
 <i class="w-5 h-5" data-lucide="x"></i>
@@ -282,7 +291,7 @@
 <div class="px-6 py-5 border-b border-slate-100 flex items-center justify-between gap-4">
 <div>
 <h3 class="font-black text-slate-900 text-lg">Requerimientos con adendum</h3>
-<p class="text-xs text-slate-500 mt-1">Listado de RQM base y adendums asociados</p>
+
 </div>
 <button class="w-10 h-10 rounded-xl bg-slate-100 text-slate-500 hover:bg-slate-200 flex items-center justify-center" onclick="cerrarVisorAdendums()" type="button"><i class="w-5 h-5" data-lucide="x"></i></button>
 </div>
@@ -298,5 +307,6 @@
 <script src="js/pmo-dialogs.js"></script>
 <script src="js/pmo-sprint-close.js"></script>
 <script src="js/orbita-lab.js?v=3.3.52"></script>
+<script src="js/orbi.js?v=3.3.58"></script>
 </body>
 </html>
