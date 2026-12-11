@@ -459,10 +459,12 @@
           : (esLiberado?'Liberado':'Pendiente al cierre');
         const esArrastre=Boolean(x.sprint_origen && x.sprint_actual && norm(x.sprint_origen)!==norm(x.sprint_actual));
         const esFuera=norm(x.tipo_incorporacion)==='NO_PLANEADO' || norm(x.tipo_incorporacion)==='URGENTE';
+        const sistemaNombre=x.sistema_nombre || dashboardSystems().find(s=>String(s.id)===String(x.sistema_id))?.nombre || 'Sin sistema registrado';
+        const sistemaTag=`<span title="Sistema" class="inline-flex items-center gap-1 px-2 py-1 rounded-full bg-sky-50 text-sky-700 text-[10px] font-black">${esc(sistemaNombre)}</span>`;
         const marcas=`${esArrastre?'<span title="Arrastre de Sprint anterior" class="inline-flex items-center gap-1 px-2 py-1 rounded-full bg-violet-50 text-violet-700 text-[10px] font-black"><i data-lucide="arrow-right-left" class="w-3.5 h-3.5"></i> Arrastre</span>':''}${esFuera?'<span title="Fuera de planeación" class="inline-flex items-center gap-1 px-2 py-1 rounded-full bg-orange-50 text-orange-700 text-[10px] font-black"><i data-lucide="flame" class="w-3.5 h-3.5"></i> Fuera de planeación</span>':''}`;
         return `<div class="px-5 py-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
           <div>
-            <div class="flex items-center gap-2 flex-wrap"><p class="text-xs font-black text-blue-700">${esc(x.id_req||'RQM')}</p>${marcas}</div>
+            <div class="flex items-center gap-2 flex-wrap"><p class="text-xs font-black text-blue-700">${esc(x.id_req||'RQM')}</p>${marcas}${sistemaTag}</div>
             <p class="text-sm font-bold text-slate-800 mt-0.5">${esc(x.nombre)}</p>
             <p class="text-[11px] text-slate-400 mt-1">${esc(x.estatus)} · ${esc(x.avance)}% de avance</p>
           </div>

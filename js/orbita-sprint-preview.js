@@ -47,10 +47,11 @@ function render(){
  $('sprint-preview-count').textContent=`${filtered.length} RQM`;
  $('sprint-preview-list').innerHTML=filtered.map(r=>{
   const st=status(r),av=advance(r),esUrgente=urgent(r),esArrastre=isCarry(r,sprint)&&!esUrgente;
+  const sistemaTag=`<span title="Sistema" class="preview-flag bg-sky-50 text-sky-700">${esc(r.cat_sistemas?.nombre || 'Sin sistema registrado')}</span>`;
   const tags=`${esArrastre?'<span class="preview-flag bg-violet-50 text-violet-700">↪ Arrastre</span>':''}${esUrgente?'<span class="preview-flag bg-orange-50 text-orange-700">♨ Fuera de planeación</span>':''}`;
   const num=r.id_req||r.numero_rqm||'RQM',name=r.nombre_rqm||r.nombre||'Sin nombre';
   const outcome=st==='LIBERADO'?'Liberado':historical?'Pendiente al cierre':'En proceso';
-  return `<article class="preview-row"><div class="min-w-0"><div class="flex items-center gap-2 flex-wrap"><span class="preview-id">${esc(num)}</span>${tags}</div><p class="preview-name">${esc(name)}</p><p class="preview-sub">${esc(st==='ANALISIS'?'ANÁLISIS':st)} · ${av}% de avance</p></div><span class="preview-pill">${outcome}</span></article>`;
+  return `<article class="preview-row"><div class="min-w-0"><div class="flex items-center gap-2 flex-wrap"><span class="preview-id">${esc(num)}</span>${tags}${sistemaTag}</div><p class="preview-name">${esc(name)}</p><p class="preview-sub">${esc(st==='ANALISIS'?'ANÁLISIS':st)} · ${av}% de avance</p></div><span class="preview-pill">${outcome}</span></article>`;
  }).join('')||'<div class="preview-message">No hay requerimientos para este estatus.</div>';
  $('sprint-preview-loading').hidden=true;$('sprint-preview-content').hidden=false;
 }
@@ -65,7 +66,7 @@ async function init(){
   if(!sprint){showError('No se encontró un Sprint configurado para el mes actual.');return;}
   parentTitle(`${norm(sprint.nombre)} ${sprint.anio}`,'Todos los sistemas · vista previa');
   historical=false;
-  const dataRows=await window.OrbitaSummary.allRows(()=>client.from('pmo_projects').select('id,id_req,nombre_rqm,estatus,sistema_id,sprint_id,sprint_actual_id,tipo_incorporacion',{count:'exact'}).or(`sprint_actual_id.eq.${sprint.id},and(sprint_actual_id.is.null,sprint_id.eq.${sprint.id})`).order('id'));
+  const dataRows=await window.OrbitaSummary.allRows(()=>client.from('pmo_projects').select('id,id_req,nombre_rqm,estatus,sistema_id,sprint_id,sprint_actual_id,tipo_incorporacion,cat_sistemas(nombre)',{count:'exact'}).or(`sprint_actual_id.eq.${sprint.id},and(sprint_actual_id.is.null,sprint_id.eq.${sprint.id})`).order('id'));
   allRows=dataRows.filter(r=>status(r)!=='CANCELADO');
   render();
  }catch(e){console.error('Sprint vista previa:',e);showError('No fue posible consultar el Sprint. Verifica la conexión y los permisos de lectura.');}

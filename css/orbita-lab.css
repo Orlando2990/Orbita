@@ -43,3 +43,6 @@ body.pmo-shell-enabled :is(button,.btn,.icon-btn,.pmo-secondary-action){font-fam
 @media(max-width:900px){body.pmo-shell-enabled>main,body.pmo-shell-enabled>main:not(.orbita-home),body.pmo-shell-enabled>main.orbita-home{padding:22px 18px 35px!important}.pmo-topbar{padding:0 18px!important}.orbita-lab-page-heading,.orbita-home .oh-page-heading{min-height:78px!important}.orbita-lab-page-heading h1,.orbita-home .oh-page-heading h1{font-size:25px!important}.orbita-lab-actions{justify-content:flex-start;width:100%}.orbita-lab-page-heading{flex-wrap:wrap}.oh-metrics{grid-template-columns:repeat(2,minmax(0,1fr))!important}}
 @media(max-width:700px){.pmo-sidebar{width:var(--pmo-sidebar)!important}.pmo-topbar{left:0!important}.orbita-crumb-home{display:none}.orbita-crumb-separator{display:none}.orbita-lab-page-heading{min-height:64px!important}.orbita-home .oh-hero{padding:23px!important}}
 @media print{.orbita-lab-page-heading,.pmo-sidebar,.pmo-topbar{display:none!important}body.pmo-shell-enabled>main{padding:0!important}}
+
+/* V3.3.77: el texto de proyección debe caber con seis tarjetas. */
+#seguimiento-kpis .pmo-ytd-grid-six .pmo-ytd-value.textual{font-size:clamp(16px,1.8vw,29px)!important;overflow-wrap:anywhere}
